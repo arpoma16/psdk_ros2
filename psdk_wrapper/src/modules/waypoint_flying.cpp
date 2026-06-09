@@ -13,6 +13,7 @@
 #include "psdk_wrapper/modules/waypoint_flying.hpp"
 #include <unistd.h>
 #include <functional>
+#include <cmath>
 
 psdk_ros2::WaypointFlyingModule * wfm_pointer;
 
@@ -56,7 +57,6 @@ WaypointFlyingModule::on_configure(const rclcpp_lifecycle::State &state)
   
   init_waypoint_v2_setting_service = this->create_service<psdk_interfaces::srv::InitWaypointV2Setting>("psdk_ros2/waypointV2_initSetting", std::bind(&WaypointFlyingModule::init_waypoint_v2_setting_callback, this, std::placeholders::_1, std::placeholders::_2));
 
-  upload_waypoint_v2_action_service = this->create_service<psdk_interfaces::srv::UploadWaypointV2Action>("psdk_ros2/waypointV2_uploadActions", std::bind(&WaypointFlyingModule::upload_waypoint_v2_action_callback, this, std::placeholders::_1, std::placeholders::_2));
   
   return CallbackReturn::SUCCESS;
 }
@@ -156,16 +156,20 @@ bool
 WaypointFlyingModule::deinit()
 {
   RCLCPP_INFO(get_logger(), "Deinitializing Waypoint Flying");
-#if 0  
-  T_DjiReturnCode return_code = DjiHmsManager_DeInit();
-  if (return_code != DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS)
-  {
-    RCLCPP_ERROR(get_logger(),
-                 "Could not deinitialize the HMS module. Error code: %ld",
-                 return_code);
+
+  if (ms != nullptr) {
+    if (ms->mission) free(ms->mission);
+    if (ms->actionList.actions) free(ms->actionList.actions);
+    delete ms;
+    ms = nullptr;
+  }
+
+  T_DjiReturnCode ret = DjiWaypointV2_Deinit();
+  if (ret != DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS) {
+    RCLCPP_ERROR(get_logger(), "DjiWaypointV2_Deinit failed, error code: %ld", ret);
     return false;
   }
-#endif  
+
   is_module_initialized_ = false;
   return true;
 }
@@ -175,8 +179,10 @@ void WaypointFlyingModule::subscribe_waypoint_v2_event_callback(
      const std::shared_ptr<psdk_interfaces::srv::SubscribeWaypointV2Event::Request> req,
      std::shared_ptr<psdk_interfaces::srv::SubscribeWaypointV2Event::Response> res) {
   RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "subscribe_waypoint_v2_event_callback");
-  
+
   res->result = true;
+  T_DjiReturnCode ret = DjiWaypointV2_RegisterMissionEventCallback(&event_callback2);
+  if (ret != DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS) res->result = false;
 }
 
 T_DjiReturnCode WaypointFlyingModule::state_callback(T_DjiWaypointV2MissionStatePush stateData) {
@@ -201,22 +207,41 @@ T_DjiReturnCode state_callback2(T_DjiWaypointV2MissionStatePush stateData) {
 }
     
 T_DjiReturnCode event_callback2(T_DjiWaypointV2MissionEventPush eventData) {
-  //RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "state_callback2: %d %d %d",
-  // stateData.curWaypointIndex, stateData.state, stateData.velocity);
-
   psdk_interfaces::msg::WaypointV2MissionEventPush msg;
-  msg.event = eventData.event;
+  msg.event         = eventData.event;
   msg.f_c_timestamp = eventData.FCTimestamp;
-  msg.interrupt_reason = 0;
-  msg.recover_process = 0;
-  msg.finish_reason= 0;
-  msg.waypoint_index = 0;
-  msg.current_mission_exec_num = 0;
-  msg.finished_all_exec_num = 0;
+
+  // cada campo del union se asigna solo para el evento que le corresponde
+  msg.interrupt_reason       = 0;
+  msg.recover_process        = 0;
+  msg.finish_reason          = 0;
+  msg.waypoint_index         = 0;
+  msg.current_mission_exec_num  = 0;
+  msg.finished_all_exec_num  = 0;
+
+  switch (eventData.event) {
+    case 0x01: // interrupt
+      msg.interrupt_reason = eventData.data.interruptReason;
+      break;
+    case 0x02: // resume
+      msg.recover_process = eventData.data.recoverProcess;
+      break;
+    case 0x03: // stop
+      msg.finish_reason = eventData.data.exitReason;
+      break;
+    case 0x10: // arrival at waypoint
+      msg.waypoint_index = eventData.data.waypointIndex;
+      break;
+    case 0x11: // mission finished
+      msg.current_mission_exec_num = eventData.data.T_DjiWaypointV2MissionExecEvent.currentMissionExecTimes;
+      msg.finished_all_exec_num    = eventData.data.T_DjiWaypointV2MissionExecEvent.finishedAllMissExecTimes;
+      break;
+    default:
+      break;
+  }
 
   wfm_pointer->event_push_publisher->publish(msg);
-  
-  return 0;
+  return DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS;
 }
     
 void WaypointFlyingModule::subscribe_waypoint_v2_state_callback(
@@ -239,8 +264,11 @@ void WaypointFlyingModule::pause_waypoint_v2_mission_callback(
      const std::shared_ptr<psdk_interfaces::srv::PauseWaypointV2Mission::Request> req,
      std::shared_ptr<psdk_interfaces::srv::PauseWaypointV2Mission::Response> res) {
   RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "pause_waypoint_v2_mission_callback");
-  
+
   res->result = true;
+  T_DjiReturnCode ret = DjiWaypointV2_Pause();
+  std::cerr << "pauseres: " << ret << std::endl;
+  if (ret != DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS) res->result = false;
 }
 
 void WaypointFlyingModule::resume_waypoint_v2_mission_callback(
@@ -249,6 +277,9 @@ void WaypointFlyingModule::resume_waypoint_v2_mission_callback(
   RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "resume_waypoint_v2_mission_callback");
 
   res->result = true;
+  T_DjiReturnCode ret = DjiWaypointV2_Resume();
+  std::cerr << "resumeres: " << ret << std::endl;
+  if (ret != DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS) res->result = false;
 }
 
 void WaypointFlyingModule::start_waypoint_v2_mission_callback(
@@ -256,13 +287,9 @@ void WaypointFlyingModule::start_waypoint_v2_mission_callback(
      std::shared_ptr<psdk_interfaces::srv::StartWaypointV2Mission::Response> res) {
   RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "start_waypoint_v2_mission_callback");
 
-  res->result = true;
   T_DjiReturnCode startres = DjiWaypointV2_Start();
   std::cerr << "startres: " << startres << std::endl;
-
-  if (startres > 0) {
-    res->result = false;
-  }
+  res->result = (startres == DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS);
 }
 
 void WaypointFlyingModule::stop_waypoint_v2_mission_callback(
@@ -271,6 +298,9 @@ void WaypointFlyingModule::stop_waypoint_v2_mission_callback(
   RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "stop_waypoint_v2_mission_callback");
 
   res->result = true;
+  T_DjiReturnCode ret = DjiWaypointV2_Stop();
+  std::cerr << "stopres: " << ret << std::endl;
+  if (ret != DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS) res->result = false;
 }
 
 void WaypointFlyingModule::download_waypoint_v2_mission_callback(
@@ -286,14 +316,16 @@ void WaypointFlyingModule::upload_waypoint_v2_mission_callback(
      std::shared_ptr<psdk_interfaces::srv::UploadWaypointV2Mission::Response> res) {
   RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "upload_waypoint_v2_mission_callback");
 
+  if (ms == nullptr) {
+    RCLCPP_ERROR(rclcpp::get_logger("rclcpp"), "upload_waypoint_v2_mission_callback: mission not initialized, call initSetting first");
+    res->result = false;
+    return;
+  }
+
   T_DjiReturnCode uploadres = DjiWaypointV2_UploadMission(ms);
   std::cerr << "uploadres: " << uploadres << std::endl;
 
-  res->result = true;
-  
-  if (uploadres > 0) {
-    res->result = false;
-  }
+  res->result = (uploadres == DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS);
 
 
 }
@@ -315,9 +347,14 @@ void WaypointFlyingModule::init_waypoint_v2_setting_callback(
   uint16_t polygonNum = request->polygon_num;
   float radius = request->radius;
 
-  uint16_t actionNum = request->action_num;
   srand(int(time(0)));
   
+  if (ms != nullptr) {
+    if (ms->mission) free(ms->mission);
+    if (ms->actionList.actions) free(ms->actionList.actions);
+    delete ms;
+    ms = nullptr;
+  }
   ms = new T_DjiWayPointV2MissionSettings();
 
   ms->missionID = rand(); // uint32_t
@@ -337,8 +374,9 @@ void WaypointFlyingModule::init_waypoint_v2_setting_callback(
   for (uint16_t i = 0; i < request->waypoint_v2_init_settings.mission.size(); i++) {
     T_DjiWaypointV2 wp;
 
-    wp.longitude = request->waypoint_v2_init_settings.mission[i].longitude;
-    wp.latitude = request->waypoint_v2_init_settings.mission[i].latitude;
+    static constexpr double DEG2RAD = M_PI / 180.0;
+    wp.longitude = request->waypoint_v2_init_settings.mission[i].longitude * DEG2RAD;
+    wp.latitude  = request->waypoint_v2_init_settings.mission[i].latitude  * DEG2RAD;
     wp.relativeHeight = request->waypoint_v2_init_settings.mission[i].relative_height;
     wp.waypointType = static_cast<E_DJIWaypointV2FlightPathMode>(request->waypoint_v2_init_settings.mission[i].waypoint_type);
     /// wp.waypointType = DJI_WAYPOINT_V2_FLIGHT_PATH_MODE_GO_TO_POINT_IN_STRAIGHT_AND_STOP;
@@ -358,33 +396,73 @@ void WaypointFlyingModule::init_waypoint_v2_setting_callback(
   ///ms->mission =  // T_DjiWaypointV2 *mission;
 
   T_DJIWaypointV2ActionList alist;
-  alist.actions = 0;
+  alist.actions = nullptr;
   alist.actionNum = 0;
+
+  uint16_t actionNum = static_cast<uint16_t>(request->waypoint_v2_init_settings.actions.size());
+  if (actionNum > 0) {
+    alist.actions = (T_DJIWaypointV2Action *) malloc(actionNum * sizeof(T_DJIWaypointV2Action));
+    alist.actionNum = actionNum;
+    for (uint16_t i = 0; i < actionNum; i++) {
+      const auto & a = request->waypoint_v2_init_settings.actions[i];
+      T_DJIWaypointV2Action act{};
+      act.actionId = a.action_id;
+
+      act.trigger.actionTriggerType = a.waypoint_v2_action_trigger_type;
+      switch (a.waypoint_v2_action_trigger_type) {
+        case 5: // DJI_WAYPOINT_V2_ACTION_TRIGGER_TYPE_SAMPLE_REACH_POINT
+          act.trigger.sampleReachPointTriggerParam.waypointIndex = a.waypoint_v2_sample_reach_point_trigger.waypoint_index;
+          act.trigger.sampleReachPointTriggerParam.terminateNum  = a.waypoint_v2_sample_reach_point_trigger.terminate_num;
+          break;
+        case 2: // DJI_WAYPOINT_V2_ACTION_TRIGGER_TYPE_ACTION_ASSOCIATED
+          act.trigger.associateTriggerParam.actionAssociatedType = a.waypoint_v2_associate_trigger.action_associated_type;
+          act.trigger.associateTriggerParam.waitingTime          = a.waypoint_v2_associate_trigger.waiting_time;
+          act.trigger.associateTriggerParam.actionIdAssociated   = a.waypoint_v2_associate_trigger.action_id_associated;
+          break;
+        case 4: // DJI_WAYPOINT_V2_ACTION_TRIGGER_TYPE_INTERVAL
+          act.trigger.intervalTriggerParam.startIndex         = a.waypoint_v2_interval_trigger.start_index;
+          act.trigger.intervalTriggerParam.interval           = a.waypoint_v2_interval_trigger.interval;
+          act.trigger.intervalTriggerParam.actionIntervalType = a.waypoint_v2_interval_trigger.action_interval_type;
+          break;
+        default: break;
+      }
+
+      act.actuator.actuatorType  = a.waypoint_v2_action_actuator_type;
+      act.actuator.actuatorIndex = 0;
+      switch (a.waypoint_v2_action_actuator_type) {
+        case 1: // DJI_WAYPOINT_V2_ACTION_ACTUATOR_TYPE_CAMERA
+          act.actuator.cameraActuatorParam.operationType =
+            static_cast<E_DJIWaypointV2ActionActuatorCameraOperationType>(
+              a.waypoint_v2_camera_actuator.dji_waypoint_v2_action_actuator_camera_operation_type);
+          break;
+        case 2: // DJI_WAYPOINT_V2_ACTION_ACTUATOR_TYPE_GIMBAL
+          act.actuator.gimbalActuatorParam.operationType =
+            static_cast<E_DJIWaypointV2ActionActuatorGimbalOperationType>(
+              a.waypoint_v2_gimbal_actuator.dji_waypoint_v2_action_actuator_gimbal_operation_type);
+          act.actuator.actuatorIndex = a.waypoint_v2_gimbal_actuator.actuator_index;
+          break;
+        case 4: // DJI_WAYPOINT_V2_ACTION_ACTUATOR_TYPE_AIRCRAFT_CONTROL
+          act.actuator.aircraftControlActuatorParam.operationType =
+            static_cast<E_DJIWaypointV2ActionActuatorAircraftControlOperationType>(
+              a.waypoint_v2_aircraft_control_actuator.dji_waypoint_v2_action_actuator_aircraft_control_operation_type);
+          break;
+        default: break;
+      }
+      alist.actions[i] = act;
+    }
+  }
+
   ms->actionList = alist;
-  
-    
-#if 0
-  waypointV2Vector.pointOfInterest.positionX = request->waypoint_v2_init_settings.mission[i].position_x;
-  waypointV2Vector.pointOfInterest.positionY = request->waypoint_v2_init_settings.mission[i].position_y;
-  waypointV2Vector.pointOfInterest.positionZ = request->waypoint_v2_init_settings.mission[i].position_z;
-#endif    
 
-  //  T_DjiWaypointV2GlobalCruiseSpeed cruise_speed = 5.0;
-  //  T_DjiReturnCode speedres = DjiWaypointV2_SetGlobalCruiseSpeed(cruise_speed);
-  //  std::cerr << "speedres: " << speedres << std::endl;
-  
-  response->result = true;
-  //if (speedres > 0) {
-  //    response->result = false;
-  //  }
+  if (request->upload_after_init) {
+    T_DjiReturnCode uploadres = DjiWaypointV2_UploadMission(ms);
+    std::cerr << "uploadres (auto): " << uploadres << std::endl;
+    response->result = (uploadres == DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS);
+  } else {
+    response->result = true;
+  }
 }
 
-void WaypointFlyingModule::upload_waypoint_v2_action_callback(
-     const std::shared_ptr<psdk_interfaces::srv::UploadWaypointV2Action::Request> req,
-     std::shared_ptr<psdk_interfaces::srv::UploadWaypointV2Action::Response> res) {
-  RCLCPP_INFO(rclcpp::get_logger("rclcpp"), "upload_waypoint_v2_action_callback");  
-  res->result = true;      
-}
 
 
 

@@ -28,10 +28,10 @@
       mandatory_modules:
         telemetry: true
         flight_control: true
-        waypoint_flying: false
-        camera: false
-        gimbal: false
-        liveview: false
+        waypoint_flying: true
+        camera: true
+        gimbal: true
+        liveview: true
         hms: false
         perception: false
 

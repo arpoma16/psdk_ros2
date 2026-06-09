@@ -22,4 +22,5 @@ uint8 exit_mission_on_signal_lost # Determines whether the mission should stop w
 
 uint8 goto_first_waypoint_mode # Defines how the aircraft will go to the first waypoint from its current
 
-WaypointV2[] mission 
+WaypointV2[] mission
+WaypointV2Action[] actions

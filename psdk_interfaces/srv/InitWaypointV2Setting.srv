@@ -1,7 +1,8 @@
-WaypointV2InitSetting waypoint_v2_init_settings 
-uint16 polygon_num 
-float32 radius 
-uint16 action_num 
+WaypointV2InitSetting waypoint_v2_init_settings
+uint16 polygon_num
+float32 radius
+uint16 action_num
+bool upload_after_init   # if true, upload mission to FC immediately after init (default: true)
 
 ---
-bool result 
+bool result

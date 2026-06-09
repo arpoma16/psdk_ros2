@@ -21,8 +21,8 @@ uint8 DJI_WAYPOINT_V2_TURN_MODE_UNKNOWN = 255    # Changes the heading of the ai
 
 
 
-float64 longitude # waypoint position relative to WayPointV2InitSettings's reference point.unit: m
-float64 latitude 
+float64 longitude # in decimal degrees, system will convert it to radians internally, range: [-180, 180], positive for east longitude and negative for west longitude
+float64 latitude # in decimal degrees, system will convert it to radians internally, range: [-90, 90], positive for north latitude and negative for south latitude
 float32 relative_height # relative to takeoff height
 uint8 waypoint_type # Waypoint flight path mode
 uint8 heading_mode # Represents current aircraft's heading mode on current waypoint.

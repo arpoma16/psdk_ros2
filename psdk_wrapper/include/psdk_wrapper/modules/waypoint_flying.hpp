@@ -28,7 +28,6 @@
 #include "psdk_interfaces/srv/stop_waypoint_v2_mission.hpp"
 #include "psdk_interfaces/srv/subscribe_waypoint_v2_event.hpp"
 #include "psdk_interfaces/srv/subscribe_waypoint_v2_state.hpp"
-#include "psdk_interfaces/srv/upload_waypoint_v2_action.hpp"
 #include "psdk_interfaces/srv/upload_waypoint_v2_mission.hpp"
 
 #include "psdk_interfaces/msg/waypoint_v2_mission_state_push.hpp"
@@ -45,7 +44,7 @@ namespace psdk_ros2
   class WaypointFlyingModule : public rclcpp_lifecycle::LifecycleNode
 {
 private:
-  T_DjiWayPointV2MissionSettings * ms;
+  T_DjiWayPointV2MissionSettings * ms{nullptr};
   bool is_module_initialized_{false};
   
  public:
@@ -73,9 +72,8 @@ private:
   rclcpp::Service<psdk_interfaces::srv::DownloadWaypointV2Mission>::SharedPtr download_waypoint_v2_mission_service;    
   rclcpp::Service<psdk_interfaces::srv::UploadWaypointV2Mission>::SharedPtr upload_waypoint_v2_mission_service;    
 
-  rclcpp::Service<psdk_interfaces::srv::GenerateWaypointV2Action>::SharedPtr generate_waypoint_v2_action_service;    
-  rclcpp::Service<psdk_interfaces::srv::InitWaypointV2Setting>::SharedPtr init_waypoint_v2_setting_service;    
-  rclcpp::Service<psdk_interfaces::srv::UploadWaypointV2Action>::SharedPtr upload_waypoint_v2_action_service;
+  rclcpp::Service<psdk_interfaces::srv::GenerateWaypointV2Action>::SharedPtr generate_waypoint_v2_action_service;
+  rclcpp::Service<psdk_interfaces::srv::InitWaypointV2Setting>::SharedPtr init_waypoint_v2_setting_service;
   
   void subscribe_waypoint_v2_event_callback(
      const std::shared_ptr<psdk_interfaces::srv::SubscribeWaypointV2Event::Request> req,
@@ -117,9 +115,6 @@ private:
      const std::shared_ptr<psdk_interfaces::srv::InitWaypointV2Setting::Request> req,
      std::shared_ptr<psdk_interfaces::srv::InitWaypointV2Setting::Response> res);
 
-  void upload_waypoint_v2_action_callback(
-     const std::shared_ptr<psdk_interfaces::srv::UploadWaypointV2Action::Request> req,
-     std::shared_ptr<psdk_interfaces::srv::UploadWaypointV2Action::Response> res);
   
   /**
    * @brief Construct a new WaypointFlyingModule object
