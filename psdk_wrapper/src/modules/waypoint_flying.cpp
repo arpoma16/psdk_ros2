@@ -424,6 +424,10 @@ void WaypointFlyingModule::init_waypoint_v2_setting_callback(
           act.trigger.intervalTriggerParam.interval           = a.waypoint_v2_interval_trigger.interval;
           act.trigger.intervalTriggerParam.actionIntervalType = a.waypoint_v2_interval_trigger.action_interval_type;
           break;
+        case 3: // DJI_WAYPOINT_V2_ACTION_TRIGGER_TYPE_TRAJECTORY
+          act.trigger.trajectoryTriggerParam.startIndex = a.waypoint_v2_trajectory_trigger.start_index;
+          act.trigger.trajectoryTriggerParam.endIndex   = a.waypoint_v2_trajectory_trigger.end_index;
+          break;
         default: break;
       }
 
@@ -431,20 +435,52 @@ void WaypointFlyingModule::init_waypoint_v2_setting_callback(
       act.actuator.actuatorIndex = 0;
       switch (a.waypoint_v2_action_actuator_type) {
         case 1: // DJI_WAYPOINT_V2_ACTION_ACTUATOR_TYPE_CAMERA
+          act.actuator.actuatorIndex = a.waypoint_v2_camera_actuator.actuator_index;
           act.actuator.cameraActuatorParam.operationType =
             static_cast<E_DJIWaypointV2ActionActuatorCameraOperationType>(
               a.waypoint_v2_camera_actuator.dji_waypoint_v2_action_actuator_camera_operation_type);
+          if (a.waypoint_v2_camera_actuator.dji_waypoint_v2_action_actuator_camera_operation_type == 4) {
+            // FOCUS
+            act.actuator.cameraActuatorParam.focusParam.focusTarget.x = a.waypoint_v2_camera_actuator.focus_param.x;
+            act.actuator.cameraActuatorParam.focusParam.focusTarget.y = a.waypoint_v2_camera_actuator.focus_param.y;
+            act.actuator.cameraActuatorParam.focusParam.regionType    = a.waypoint_v2_camera_actuator.focus_param.region_type;
+            act.actuator.cameraActuatorParam.focusParam.width         = a.waypoint_v2_camera_actuator.focus_param.width;
+            act.actuator.cameraActuatorParam.focusParam.height        = a.waypoint_v2_camera_actuator.focus_param.height;
+          } else if (a.waypoint_v2_camera_actuator.dji_waypoint_v2_action_actuator_camera_operation_type == 5) {
+            // FOCAL_LENGTH
+            act.actuator.cameraActuatorParam.zoomParam.focalLength = a.waypoint_v2_camera_actuator.zoom_param.focal_length;
+          }
           break;
         case 2: // DJI_WAYPOINT_V2_ACTION_ACTUATOR_TYPE_GIMBAL
+          act.actuator.actuatorIndex = a.waypoint_v2_gimbal_actuator.actuator_index;
           act.actuator.gimbalActuatorParam.operationType =
             static_cast<E_DJIWaypointV2ActionActuatorGimbalOperationType>(
               a.waypoint_v2_gimbal_actuator.dji_waypoint_v2_action_actuator_gimbal_operation_type);
-          act.actuator.actuatorIndex = a.waypoint_v2_gimbal_actuator.actuator_index;
+          act.actuator.gimbalActuatorParam.rotation.x         = a.waypoint_v2_gimbal_actuator.waypoint_v2_gimbal_actuator_rotation_param.x;
+          act.actuator.gimbalActuatorParam.rotation.y         = a.waypoint_v2_gimbal_actuator.waypoint_v2_gimbal_actuator_rotation_param.y;
+          act.actuator.gimbalActuatorParam.rotation.z         = a.waypoint_v2_gimbal_actuator.waypoint_v2_gimbal_actuator_rotation_param.z;
+          act.actuator.gimbalActuatorParam.rotation.ctrl_mode = a.waypoint_v2_gimbal_actuator.waypoint_v2_gimbal_actuator_rotation_param.ctrl_mode;
+          act.actuator.gimbalActuatorParam.rotation.rollCmdIgnore = a.waypoint_v2_gimbal_actuator.waypoint_v2_gimbal_actuator_rotation_param.roll_cmd_ignore;
+          act.actuator.gimbalActuatorParam.rotation.pitchCmdIgnore= a.waypoint_v2_gimbal_actuator.waypoint_v2_gimbal_actuator_rotation_param.pitch_cmd_ignore;
+          act.actuator.gimbalActuatorParam.rotation.yawCmdIgnore  = a.waypoint_v2_gimbal_actuator.waypoint_v2_gimbal_actuator_rotation_param.yaw_cmd_ignore;
+          act.actuator.gimbalActuatorParam.rotation.absYawModeRef = a.waypoint_v2_gimbal_actuator.waypoint_v2_gimbal_actuator_rotation_param.abs_yaw_mode_ref;
+          act.actuator.gimbalActuatorParam.rotation.durationTime  = a.waypoint_v2_gimbal_actuator.waypoint_v2_gimbal_actuator_rotation_param.duration_time;
           break;
         case 4: // DJI_WAYPOINT_V2_ACTION_ACTUATOR_TYPE_AIRCRAFT_CONTROL
           act.actuator.aircraftControlActuatorParam.operationType =
             static_cast<E_DJIWaypointV2ActionActuatorAircraftControlOperationType>(
               a.waypoint_v2_aircraft_control_actuator.dji_waypoint_v2_action_actuator_aircraft_control_operation_type);
+          if (a.waypoint_v2_aircraft_control_actuator.dji_waypoint_v2_action_actuator_aircraft_control_operation_type == 1) {
+            // ROTATE_YAW
+            act.actuator.aircraftControlActuatorParam.yawRotatingParam.isRelative =
+              a.waypoint_v2_aircraft_control_actuator.waypoint_v2_aircraft_control_actuator_rotate_heading.is_relative;
+            act.actuator.aircraftControlActuatorParam.yawRotatingParam.yaw =
+              a.waypoint_v2_aircraft_control_actuator.waypoint_v2_aircraft_control_actuator_rotate_heading.yaw;
+          } else if (a.waypoint_v2_aircraft_control_actuator.dji_waypoint_v2_action_actuator_aircraft_control_operation_type == 2) {
+            // FLYING_CONTROL
+            act.actuator.aircraftControlActuatorParam.flyControlParam.isStartFlying =
+              a.waypoint_v2_aircraft_control_actuator.waypoint_v2_aircraft_control_actuator_flying.is_start_flying;
+          }
           break;
         default: break;
       }
