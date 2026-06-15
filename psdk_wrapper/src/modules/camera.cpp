@@ -191,6 +191,13 @@ CameraModule::on_configure(const rclcpp_lifecycle::State &state)
       std::bind(&CameraModule::camera_set_focus_ring_value_cb, this,
                 std::placeholders::_1, std::placeholders::_2),
       qos_profile_);
+  camera_subscribe_state_service_ = create_service<CameraSubscribeState>(
+      "psdk_ros2/camera_subscribe_state",
+      std::bind(&CameraModule::camera_subscribe_state_cb, this,
+                std::placeholders::_1, std::placeholders::_2),
+      qos_profile_);
+  camera_state_pub_ = create_publisher<CameraState>(
+      "psdk_ros2/camera_state", rclcpp::QoS(10));
 
   // Camera action servers
   camera_download_file_by_index_server_ =
@@ -267,6 +274,13 @@ CameraModule::on_cleanup(const rclcpp_lifecycle::State &state)
   camera_get_focus_ring_range_service_.reset();
   camera_get_focus_ring_value_service_.reset();
   camera_set_focus_ring_value_service_.reset();
+  camera_subscribe_state_service_.reset();
+  if (camera_state_timer_)
+  {
+    camera_state_timer_->cancel();
+    camera_state_timer_.reset();
+  }
+  camera_state_pub_.reset();
 
   return CallbackReturn::SUCCESS;
 }
@@ -710,15 +724,15 @@ CameraModule::camera_get_focus_target_cb(
   {
     RCLCPP_ERROR(
         get_logger(),
-        "Set mounted position %d camera's focus point(%0.1f, %0.1f) failed,"
+        "Get mounted position %d camera's focus point failed,"
         " error code :%ld.",
-        index, focus_point.focusX, focus_point.focusY, return_code);
+        index, return_code);
     response->success = false;
     return;
   }
   else
   {
-    response->success = false;
+    response->success = true;
     response->x_target = focus_point.focusX;
     response->y_target = focus_point.focusY;
     return;
@@ -843,6 +857,116 @@ CameraModule::camera_get_optical_zoom_cb(
     response->max_zoom_factor = zoom_factor.maxOpticalZoomFactor;
     return;
   }
+}
+
+void
+CameraModule::camera_subscribe_state_cb(
+    const std::shared_ptr<CameraSubscribeState::Request> request,
+    const std::shared_ptr<CameraSubscribeState::Response> response)
+{
+  if (!request->enable_sub)
+  {
+    if (camera_state_timer_)
+    {
+      camera_state_timer_->cancel();
+      camera_state_timer_.reset();
+    }
+    RCLCPP_INFO(get_logger(), "Camera state subscription disabled.");
+    response->success = true;
+    return;
+  }
+
+  float frequency = request->frequency;
+  if (frequency <= 0.0f)
+  {
+    RCLCPP_ERROR(get_logger(),
+                 "Cannot subscribe to camera state: frequency must be > 0 "
+                 "(got %0.2f).",
+                 frequency);
+    response->success = false;
+    return;
+  }
+
+  camera_state_payload_index_ = request->payload_index;
+
+  // Recreate the timer with the requested period
+  if (camera_state_timer_)
+  {
+    camera_state_timer_->cancel();
+    camera_state_timer_.reset();
+  }
+  auto period = std::chrono::duration<double>(1.0 / frequency);
+  camera_state_timer_ = create_wall_timer(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(period),
+      std::bind(&CameraModule::camera_state_timer_cb, this));
+
+  RCLCPP_INFO(get_logger(),
+              "Camera state subscription enabled at %0.2f Hz for payload "
+              "index %d. Publishing on 'camera_state'.",
+              frequency, camera_state_payload_index_);
+  response->success = true;
+}
+
+void
+CameraModule::camera_state_timer_cb()
+{
+  E_DjiMountPosition index =
+      static_cast<E_DjiMountPosition>(camera_state_payload_index_);
+
+  CameraState msg;
+  msg.header.stamp = this->now();
+  msg.payload_index = camera_state_payload_index_;
+
+  // Optical zoom
+  T_DjiCameraManagerOpticalZoomParam zoom_param;
+  T_DjiReturnCode zoom_ret =
+      DjiCameraManager_GetOpticalZoomParam(index, &zoom_param);
+  if (zoom_ret == DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS)
+  {
+    msg.zoom_factor = zoom_param.currentOpticalZoomFactor;
+    msg.max_zoom_factor = zoom_param.maxOpticalZoomFactor;
+  }
+  else
+  {
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                         "camera_state: failed to read optical zoom, error "
+                         "code :%ld",
+                         zoom_ret);
+  }
+
+  // Focus mode
+  E_DjiCameraManagerFocusMode focus_mode;
+  T_DjiReturnCode mode_ret = DjiCameraManager_GetFocusMode(index, &focus_mode);
+  if (mode_ret == DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS)
+  {
+    msg.focus_mode = static_cast<uint8_t>(focus_mode);
+  }
+  else
+  {
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                         "camera_state: failed to read focus mode, error "
+                         "code :%ld",
+                         mode_ret);
+  }
+
+  // Focus target
+  T_DjiCameraManagerFocusPosData focus_point;
+  T_DjiReturnCode focus_ret =
+      DjiCameraManager_GetFocusTarget(index, &focus_point);
+  if (focus_ret == DJI_ERROR_SYSTEM_MODULE_CODE_SUCCESS)
+  {
+    msg.focus_x = focus_point.focusX;
+    msg.focus_y = focus_point.focusY;
+  }
+  else
+  {
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+                         "camera_state: failed to read focus target, error "
+                         "code :%ld",
+                         focus_ret);
+  }
+
+  camera_state_pub_->publish(msg);
 }
 
 void

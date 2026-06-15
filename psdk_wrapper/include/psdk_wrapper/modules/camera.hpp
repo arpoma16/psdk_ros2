@@ -59,6 +59,8 @@
 #include "psdk_interfaces/srv/camera_set_optical_zoom.hpp"
 #include "psdk_interfaces/srv/camera_set_shutter_speed.hpp"
 #include "psdk_interfaces/srv/camera_set_focus_ring_value.hpp"
+#include "psdk_interfaces/srv/camera_subscribe_state.hpp"
+#include "psdk_interfaces/msg/camera_state.hpp"
 #include "psdk_interfaces/srv/camera_shoot_burst_photo.hpp"
 #include "psdk_interfaces/srv/camera_shoot_interval_photo.hpp"
 #include "psdk_interfaces/srv/camera_shoot_single_photo.hpp"
@@ -98,6 +100,8 @@ class CameraModule : public rclcpp_lifecycle::LifecycleNode
   using CameraGetFocusMode = psdk_interfaces::srv::CameraGetFocusMode;
   using CameraSetOpticalZoom = psdk_interfaces::srv::CameraSetOpticalZoom;
   using CameraGetOpticalZoom = psdk_interfaces::srv::CameraGetOpticalZoom;
+  using CameraSubscribeState = psdk_interfaces::srv::CameraSubscribeState;
+  using CameraState = psdk_interfaces::msg::CameraState;
   using CameraSetInfraredZoom = psdk_interfaces::srv::CameraSetInfraredZoom;
   using CameraSetAperture = psdk_interfaces::srv::CameraSetAperture;
   using CameraGetAperture = psdk_interfaces::srv::CameraGetAperture;
@@ -328,6 +332,21 @@ class CameraModule : public rclcpp_lifecycle::LifecycleNode
   void camera_get_optical_zoom_cb(
       const std::shared_ptr<CameraGetOpticalZoom::Request> request,
       const std::shared_ptr<CameraGetOpticalZoom::Response> response);
+  /**
+   * @brief Enable/disable periodic publishing of the camera state (zoom +
+   * focus target + focus mode) on the "camera_state" topic.
+   * @param request CameraSubscribeState service request. Specify the camera
+   * mounted position, whether to enable the subscription and the publish rate.
+   * @param response CameraSubscribeState service response.
+   */
+  void camera_subscribe_state_cb(
+      const std::shared_ptr<CameraSubscribeState::Request> request,
+      const std::shared_ptr<CameraSubscribeState::Response> response);
+  /**
+   * @brief Timer callback that queries the current zoom and focus parameters
+   * and publishes them on the "camera_state" topic.
+   */
+  void camera_state_timer_cb();
   /**
    * @brief Set the camera infrared zoom
    * @param request CameraSetInfraredZoom service request. The camera mounted
@@ -595,6 +614,13 @@ class CameraModule : public rclcpp_lifecycle::LifecycleNode
       camera_get_focus_ring_value_service_;
   rclcpp::Service<CameraSetFocusRingValue>::SharedPtr
       camera_set_focus_ring_value_service_;
+  rclcpp::Service<CameraSubscribeState>::SharedPtr
+      camera_subscribe_state_service_;
+
+  // Camera state publisher (zoom + focus), driven by a timer
+  rclcpp::Publisher<CameraState>::SharedPtr camera_state_pub_;
+  rclcpp::TimerBase::SharedPtr camera_state_timer_;
+  uint8_t camera_state_payload_index_{1};
 
   // Action servers
   std::unique_ptr<utils::ActionServer<CameraDeleteFileByIndex>>
